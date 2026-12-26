@@ -1,0 +1,446 @@
+import { useCallback, useMemo, useState } from 'react';
+import {
+  Drawing,
+  DrawingRevision,
+  NotificationItem,
+  PageId,
+  PreparationStatus,
+  Project,
+  ReviewStatus,
+  SystemSettings,
+  User,
+  UserRole,
+} from './types/models';
+import {
+  DEFAULT_SETTINGS,
+  MOCK_DRAWINGS,
+  MOCK_NOTIFICATIONS,
+  MOCK_PROJECTS,
+  MOCK_USERS,
+} from './data/mockData';
+import { AppShell } from './components/layout/AppShell';
+import { Toast } from './components/ui/Primitives';
+import { LoginPage } from './pages/LoginPage';
+import { DashboardPage } from './pages/DashboardPage';
+import { ProjectsPage } from './pages/ProjectsPage';
+import { ProjectDetailPage } from './pages/ProjectDetailPage';
+import { RegisterPage } from './pages/RegisterPage';
+import { DrawingDetailPage } from './pages/DrawingDetailPage';
+import { TasksPage } from './pages/TasksPage';
+import { SubmissionPage } from './pages/SubmissionPage';
+import { ReviewPage } from './pages/ReviewPage';
+import { ChatRoomsPage } from './pages/ChatRoomsPage';
+import { ReportsPage } from './pages/ReportsPage';
+import { UsersPage } from './pages/UsersPage';
+import { SettingsPage } from './pages/SettingsPage';
+
+export default function App() {
+  const [currentUser, setCurrentUser] = useState<User | null>(MOCK_USERS[1]);
+  const [activePage, setActivePage] = useState<PageId>('dashboard');
+
+  const [users, setUsers] = useState<User[]>(MOCK_USERS);
+  const [projects, setProjects] = useState<Project[]>(MOCK_PROJECTS);
+  const [drawings, setDrawings] = useState<Drawing[]>(MOCK_DRAWINGS);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(MOCK_NOTIFICATIONS);
+  const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+
+  // Navigation context
+  const [selectedProjectId, setSelectedProjectId] = useState<string>(MOCK_PROJECTS[0].id);
+  const [selectedDrawingId, setSelectedDrawingId] = useState<string>(MOCK_DRAWINGS[0].id);
+  const [registerProjectId, setRegisterProjectId] = useState<string>('all');
+  const [registerPreset, setRegisterPreset] = useState<string | undefined>(undefined);
+  const [submissionDrawingId, setSubmissionDrawingId] = useState<string | undefined>(undefined);
+  const [reviewDrawingId, setReviewDrawingId] = useState<string | undefined>(undefined);
+  const [chatProjectId, setChatProjectId] = useState<string | undefined>(undefined);
+
+  const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null);
+
+  const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
+    setToast({ message, type });
+  }, []);
+
+  const navigate = useCallback((page: PageId) => {
+    if (page === 'register') {
+      setRegisterPreset(undefined);
+    }
+    setActivePage(page);
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const openProject = useCallback((projectId: string) => {
+    setSelectedProjectId(projectId);
+    setActivePage('project-detail');
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const openDrawing = useCallback((drawingId: string) => {
+    setSelectedDrawingId(drawingId);
+    setActivePage('drawing-detail');
+    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+  }, []);
+
+  const pendingReviewCount = useMemo(
+    () =>
+      drawings.filter(
+        (d) => d.reviewStatus === ReviewStatus.Submitted || d.reviewStatus === ReviewStatus.UnderReview
+      ).length,
+    [drawings]
+  );
+
+  // Mutations (Phase 1 client state; swapped to Firestore in Phase 2+)
+  const handleCreateProject = (project: Project) => {
+    setProjects((prev) => [project, ...prev]);
+    showToast(`สร้างโครงการ ${project.code} เรียบร้อยแล้ว`);
+  };
+
+  const handleUpdateProject = (updated: Project) => {
+    setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    showToast(`อัปเดตข้อมูลโครงการ ${updated.code} เรียบร้อยแล้ว`);
+  };
+
+  const handleCreateDrawing = (drawing: Drawing) => {
+    setDrawings((prev) => [drawing, ...prev]);
+    showToast(`เพิ่มรายการแบบ ${drawing.drawingNo} ในทะเบียนแล้ว`);
+  };
+
+  const handleBulkUpdateDrawings = (
+    ids: string[],
+    patch: Partial<Pick<Drawing, 'assignedUserId' | 'preparationStatus' | 'priority'>>
+  ) => {
+    const idSet = new Set(ids);
+    setDrawings((prev) => prev.map((d) => (idSet.has(d.id) ? { ...d, ...patch } : d)));
+    showToast(`อัปเดตแบบจำนวน ${ids.length} รายการเรียบร้อยแล้ว`);
+  };
+
+  const handleImportDrawings = (newItems: Drawing[]) => {
+    setDrawings((prev) => [...newItems, ...prev]);
+    showToast(`นำเข้าทะเบียนแบบใหม่ ${newItems.length} รายการเรียบร้อยแล้ว`);
+  };
+
+  const handleUpdatePrepStatus = (drawingId: string, status: PreparationStatus) => {
+    setDrawings((prev) =>
+      prev.map((d) => (d.id === drawingId ? { ...d, preparationStatus: status } : d))
+    );
+    showToast(`เปลี่ยนสถานะการจัดทำเป็น ${status}`);
+  };
+
+  const handleSubmitRevision = (drawingId: string, revision: DrawingRevision) => {
+    const target = drawings.find((d) => d.id === drawingId);
+    setDrawings((prev) =>
+      prev.map((d) =>
+        d.id === drawingId
+          ? {
+              ...d,
+              currentRevision: revision.revisionNo,
+              latestSubmittedAt: revision.submittedAt,
+              preparationStatus: PreparationStatus.Completed,
+              reviewStatus: ReviewStatus.Submitted,
+              revisions: [...d.revisions, revision],
+            }
+          : d
+      )
+    );
+    if (target) {
+      setNotifications((prev) => [
+        {
+          id: `n-${Date.now()}`,
+          recipientId: target.reviewerId,
+          projectId: target.projectId,
+          drawingId: target.id,
+          type: 'submitted',
+          title: 'มีการส่งเอกสารใหม่',
+          message: `${target.drawingNo} ${revision.revisionNo} ถูกส่งเข้าคิวรอตรวจอนุมัติแล้ว`,
+          createdAt: new Date().toISOString(),
+          read: false,
+        },
+        ...prev,
+      ]);
+      showToast(`ส่งเอกสาร ${target.drawingNo} (${revision.revisionNo}) เรียบร้อยแล้ว`);
+    }
+  };
+
+  const handleReviewDecision = (drawingId: string, result: ReviewStatus, comment: string) => {
+    const target = drawings.find((d) => d.id === drawingId);
+    if (!target || !currentUser) return;
+    const latestRev = target.revisions[target.revisions.length - 1];
+    const log = {
+      id: `rl-${Date.now()}`,
+      drawingId,
+      revisionId: latestRev?.id ?? 'manual',
+      revisionNo: target.currentRevision,
+      reviewerId: currentUser.id,
+      result,
+      comment,
+      actionAt: new Date().toISOString(),
+    };
+    setDrawings((prev) =>
+      prev.map((d) =>
+        d.id === drawingId
+          ? {
+              ...d,
+              reviewStatus: result,
+              reviewLogs: [...d.reviewLogs, log],
+            }
+          : d
+      )
+    );
+    setNotifications((prev) => [
+      {
+        id: `n-${Date.now()}`,
+        recipientId: target.assignedUserId,
+        projectId: target.projectId,
+        drawingId: target.id,
+        type: result === ReviewStatus.Approved ? 'approved' : 'revise_requested',
+        title:
+          result === ReviewStatus.Approved
+            ? 'อนุมัติแบบเรียบร้อย'
+            : result === ReviewStatus.ReviseResubmit
+            ? 'แจ้งแก้ไขแบบ (Revise & Resubmit)'
+            : 'ไม่อนุมัติแบบ (Rejected)',
+        message: `${target.drawingNo} (${target.currentRevision}): ${comment}`,
+        createdAt: new Date().toISOString(),
+        read: false,
+      },
+      ...prev,
+    ]);
+    showToast(`บันทึกผลการตรวจ ${target.drawingNo} เรียบร้อยแล้ว`);
+  };
+
+  const handleInviteUser = (user: User) => {
+    setUsers((prev) => [...prev, user]);
+    showToast(`เพิ่มผู้ใช้งาน ${user.nameTh} แล้ว`);
+  };
+
+  const handleUpdateUserRole = (userId: string, role: UserRole) => {
+    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));
+    showToast(`เปลี่ยนบทบาทเป็น ${role}`);
+  };
+
+  const handleToggleUserActive = (userId: string) => {
+    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, active: !u.active } : u)));
+    showToast('อัปเดตสถานะบัญชีผู้ใช้เรียบร้อยแล้ว');
+  };
+
+  const handleMarkRead = (id: string) => {
+    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+  };
+
+  const handleMarkAllRead = () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  };
+
+  if (!currentUser || activePage === 'login') {
+    return (
+      <LoginPage
+        users={users}
+        onLogin={(user) => {
+          setCurrentUser(user);
+          setActivePage('dashboard');
+          showToast(`ยินดีต้อนรับ ${user.nameTh} (${user.role})`);
+        }}
+      />
+    );
+  }
+
+  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0];
+  const activeDrawing = drawings.find((d) => d.id === selectedDrawingId) ?? drawings[0];
+  const activeDrawingProject = projects.find((p) => p.id === activeDrawing.projectId) ?? projects[0];
+
+  return (
+    <AppShell
+      activePage={activePage}
+      onNavigate={navigate}
+      currentUser={currentUser}
+      onLogout={() => setActivePage('login')}
+      notifications={notifications}
+      onMarkRead={handleMarkRead}
+      onMarkAllRead={handleMarkAllRead}
+      onOpenDrawingFromNotif={openDrawing}
+      calendarMode={settings.calendarMode}
+      pendingReviewCount={pendingReviewCount}
+    >
+      {activePage === 'dashboard' && (
+        <DashboardPage
+          projects={projects}
+          drawings={drawings}
+          users={users}
+          calendarMode={settings.calendarMode}
+          onOpenDrawing={openDrawing}
+          onOpenProject={openProject}
+          onNavigateRegister={(preset) => {
+            setRegisterProjectId('all');
+            setRegisterPreset(preset === 'all' ? undefined : preset);
+            setActivePage('register');
+          }}
+          onNavigateSubmission={() => {
+            setSubmissionDrawingId(undefined);
+            navigate('submission');
+          }}
+          onNavigateProjects={() => navigate('projects')}
+        />
+      )}
+
+      {activePage === 'projects' && (
+        <ProjectsPage
+          projects={projects}
+          drawings={drawings}
+          users={users}
+          calendarMode={settings.calendarMode}
+          onOpenProject={openProject}
+          onCreateProject={handleCreateProject}
+        />
+      )}
+
+      {activePage === 'project-detail' && activeProject && (
+        <ProjectDetailPage
+          project={activeProject}
+          drawings={drawings}
+          users={users}
+          calendarMode={settings.calendarMode}
+          onBack={() => navigate('projects')}
+          onOpenRegisterForProject={(projectId) => {
+            setRegisterProjectId(projectId);
+            setRegisterPreset(undefined);
+            setActivePage('register');
+          }}
+          onOpenDrawing={openDrawing}
+          onOpenProjectChat={(projectId) => {
+            setChatProjectId(projectId);
+            setActivePage('chat');
+            window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+          }}
+          onUpdateProject={handleUpdateProject}
+        />
+      )}
+
+      {activePage === 'register' && (
+        <RegisterPage
+          key={`${registerProjectId}-${registerPreset ?? 'none'}`}
+          projects={projects}
+          drawings={drawings}
+          users={users}
+          disciplines={settings.disciplines}
+          calendarMode={settings.calendarMode}
+          initialProjectId={registerProjectId}
+          initialFilterPreset={registerPreset}
+          onOpenDrawing={openDrawing}
+          onCreateDrawing={handleCreateDrawing}
+          onBulkUpdateDrawings={handleBulkUpdateDrawings}
+          onImportDrawings={handleImportDrawings}
+          onToast={showToast}
+        />
+      )}
+
+      {activePage === 'drawing-detail' && activeDrawing && activeDrawingProject && (
+        <DrawingDetailPage
+          drawing={activeDrawing}
+          project={activeDrawingProject}
+          users={users}
+          calendarMode={settings.calendarMode}
+          onBack={() => navigate('register')}
+          onUpdatePrepStatus={handleUpdatePrepStatus}
+          onGoToSubmission={(id) => {
+            setSubmissionDrawingId(id);
+            navigate('submission');
+          }}
+          onGoToReview={(id) => {
+            setReviewDrawingId(id);
+            navigate('review');
+          }}
+          onToast={showToast}
+        />
+      )}
+
+      {activePage === 'tasks' && (
+        <TasksPage
+          currentUser={currentUser}
+          projects={projects}
+          drawings={drawings}
+          calendarMode={settings.calendarMode}
+          onUpdatePrepStatus={handleUpdatePrepStatus}
+          onOpenDrawing={openDrawing}
+          onGoToSubmission={(id) => {
+            setSubmissionDrawingId(id);
+            navigate('submission');
+          }}
+        />
+      )}
+
+      {activePage === 'submission' && (
+        <SubmissionPage
+          key={submissionDrawingId ?? 'default'}
+          currentUser={currentUser}
+          projects={projects}
+          drawings={drawings}
+          calendarMode={settings.calendarMode}
+          initialDrawingId={submissionDrawingId}
+          onSubmitRevision={handleSubmitRevision}
+          onOpenDrawing={openDrawing}
+        />
+      )}
+
+      {activePage === 'review' && (
+        <ReviewPage
+          key={reviewDrawingId ?? 'default'}
+          currentUser={currentUser}
+          projects={projects}
+          drawings={drawings}
+          users={users}
+          calendarMode={settings.calendarMode}
+          initialDrawingId={reviewDrawingId}
+          onReviewDecision={handleReviewDecision}
+          onToast={showToast}
+        />
+      )}
+
+      {activePage === 'chat' && (
+        <ChatRoomsPage
+          key={chatProjectId ?? 'default'}
+          projects={projects}
+          drawings={drawings}
+          users={users}
+          notifications={notifications}
+          disciplines={settings.disciplines}
+          calendarMode={settings.calendarMode}
+          initialProjectId={chatProjectId}
+          onToast={showToast}
+        />
+      )}
+
+      {activePage === 'reports' && (
+        <ReportsPage
+          projects={projects}
+          drawings={drawings}
+          users={users}
+          disciplines={settings.disciplines}
+          calendarMode={settings.calendarMode}
+          onToast={showToast}
+        />
+      )}
+
+      {activePage === 'users' && (
+        <UsersPage
+          users={users}
+          projects={projects}
+          onInviteUser={handleInviteUser}
+          onUpdateUserRole={handleUpdateUserRole}
+          onToggleUserActive={handleToggleUserActive}
+        />
+      )}
+
+      {activePage === 'settings' && (
+        <SettingsPage
+          settings={settings}
+          onUpdateSettings={setSettings}
+          onToast={showToast}
+        />
+      )}
+
+      <Toast
+        message={toast?.message ?? null}
+        type={toast?.type}
+        onDismiss={() => setToast(null)}
+      />
+    </AppShell>
+  );
+}

@@ -1,0 +1,6 @@
+{
+  "name": "ONEUP – Shop Drawing Management System",
+  "description": "Internal enterprise web platform for managing construction projects, Shop Drawing registers, submissions, revisions, approvals, and deadlines across desktop, tablet, and mobile.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
