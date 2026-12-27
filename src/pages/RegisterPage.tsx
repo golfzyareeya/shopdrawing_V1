@@ -33,6 +33,8 @@ interface Props {
   calendarMode: CalendarDisplayMode;
   initialProjectId?: string;
   initialFilterPreset?: string;
+  canCreateDrawing?: boolean;
+  canImportExcel?: boolean;
   onOpenDrawing: (drawingId: string) => void;
   onCreateDrawing: (drawing: Drawing) => void;
   onBulkUpdateDrawings: (ids: string[], patch: Partial<Pick<Drawing, 'assignedUserId' | 'preparationStatus' | 'priority'>>) => void;
@@ -48,6 +50,8 @@ export function RegisterPage({
   calendarMode,
   initialProjectId = 'all',
   initialFilterPreset,
+  canCreateDrawing = true,
+  canImportExcel = true,
   onOpenDrawing,
   onCreateDrawing,
   onBulkUpdateDrawings,
@@ -320,14 +324,16 @@ export function RegisterPage({
         description={`แสดงผล ${filtered.length} จาก ${drawings.length} รายการ · คำนวณกำหนดส่งจาก Day 0 − Lead Time`}
         actions={
           <>
-            <button
-              type="button"
-              onClick={() => setImportOpen(true)}
-              className="h-10 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium bg-white hairline text-[#141413] hover:bg-[#EFECE5] rounded-sm whitespace-nowrap"
-            >
-              <Upload className="w-3.5 h-3.5" />
-              นำเข้า Excel
-            </button>
+            {canImportExcel && (
+              <button
+                type="button"
+                onClick={() => setImportOpen(true)}
+                className="h-10 px-3.5 inline-flex items-center gap-1.5 text-xs font-medium bg-white hairline text-[#141413] hover:bg-[#EFECE5] rounded-sm whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                นำเข้า Excel
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExportCSV}
@@ -336,14 +342,16 @@ export function RegisterPage({
               <Download className="w-3.5 h-3.5" />
               ส่งออก CSV
             </button>
-            <button
-              type="button"
-              onClick={() => setCreateOpen(true)}
-              className="h-10 px-4 inline-flex items-center gap-1.5 text-xs font-medium bg-[#141413] text-white hover:bg-[#262623] rounded-sm whitespace-nowrap"
-            >
-              <Plus className="w-4 h-4" />
-              เพิ่มรายการแบบ
-            </button>
+            {canCreateDrawing && (
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="h-10 px-4 inline-flex items-center gap-1.5 text-xs font-medium bg-[#141413] text-white hover:bg-[#262623] rounded-sm whitespace-nowrap"
+              >
+                <Plus className="w-4 h-4" />
+                เพิ่มรายการแบบ
+              </button>
+            )}
           </>
         }
       />

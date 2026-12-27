@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { isFirebaseConfigured } from './lib/firebase';
+import { canAccessPage, canAccessProject, getRoleCapabilities } from './lib/permissions';
 import { logoutFromFirebase, subscribeAuthSession } from './services/authService';
 import {
   bulkUpdateDrawingsInFirestore,
@@ -76,9 +77,7 @@ const SettingsPage = lazy(() =>
 );
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<User | null>(
-    isFirebaseConfigured ? null : MOCK_USERS[1]
-  );
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
   const [authError, setAuthError] = useState<string>('');
   const [activePage, setActivePage] = useState<PageId>('dashboard');
@@ -160,13 +159,20 @@ export default function App() {
     [showToast]
   );
 
-  const navigate = useCallback((page: PageId) => {
-    if (page === 'register') {
-      setRegisterPreset(undefined);
-    }
-    setActivePage(page);
-    window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
-  }, []);
+  const navigate = useCallback(
+    (page: PageId) => {
+      if (currentUser && !canAccessPage(currentUser.role, page)) {
+        showToast('บทบาทของคุณไม่มีสิทธิ์เข้าถึงหน้านี้', 'error');
+        return;
+      }
+      if (page === 'register') {
+        setRegisterPreset(undefined);
+      }
+      setActivePage(page);
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    },
+    [currentUser, showToast]
+  );
 
   const openProject = useCallback((projectId: string) => {
     setSelectedProjectId(projectId);
@@ -180,28 +186,68 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, []);
 
+  const scopedProjects = useMemo(
+    () =>
+      currentUser
+        ? projects.filter((p) => canAccessProject(currentUser, p.id))
+        : projects,
+    [currentUser, projects]
+  );
+
+  const scopedDrawings = useMemo(() => {
+    const allowedIds = new Set(scopedProjects.map((p) => p.id));
+    return drawings.filter((d) => allowedIds.has(d.projectId));
+  }, [drawings, scopedProjects]);
+
+  const scopedNotifications = useMemo(() => {
+    const allowedIds = new Set(scopedProjects.map((p) => p.id));
+    return notifications.filter(
+      (n) =>
+        allowedIds.has(n.projectId) &&
+        (!currentUser ||
+          currentUser.role === UserRole.Admin ||
+          n.recipientId === currentUser.id)
+    );
+  }, [currentUser, notifications, scopedProjects]);
+
   const pendingReviewCount = useMemo(
     () =>
-      drawings.filter(
+      scopedDrawings.filter(
         (d) => d.reviewStatus === ReviewStatus.Submitted || d.reviewStatus === ReviewStatus.UnderReview
       ).length,
-    [drawings]
+    [scopedDrawings]
   );
+
+  const requireCap = (
+    check: (caps: ReturnType<typeof getRoleCapabilities>) => boolean,
+    deniedMessage = 'คุณไม่มีสิทธิ์ดำเนินการนี้'
+  ): boolean => {
+    if (!currentUser) return false;
+    const caps = getRoleCapabilities(currentUser.role);
+    if (!check(caps)) {
+      showToast(deniedMessage, 'error');
+      return false;
+    }
+    return true;
+  };
 
   // Mutations (sync to Firestore when Firebase is configured; client state in Prototype mode)
   const handleCreateProject = (project: Project) => {
+    if (!requireCap((c) => c.canCreateProject, 'เฉพาะ Administrator หรือ Project Manager เท่านั้นที่สร้างโครงการได้')) return;
     setProjects((prev) => [project, ...prev]);
     persistRemote(() => createProjectInFirestore(project));
     showToast(`สร้างโครงการ ${project.code} เรียบร้อยแล้ว`);
   };
 
   const handleUpdateProject = (updated: Project) => {
+    if (!requireCap((c) => c.canEditProject, 'คุณไม่มีสิทธิ์แก้ไขข้อมูลโครงการ')) return;
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
     persistRemote(() => updateProjectInFirestore(updated));
     showToast(`อัปเดตข้อมูลโครงการ ${updated.code} เรียบร้อยแล้ว`);
   };
 
   const handleCreateDrawing = (drawing: Drawing) => {
+    if (!requireCap((c) => c.canCreateDrawing, 'คุณไม่มีสิทธิ์เพิ่มรายการแบบในทะเบียน')) return;
     setDrawings((prev) => [drawing, ...prev]);
     persistRemote(() => createDrawingInFirestore(drawing));
     showToast(`เพิ่มรายการแบบ ${drawing.drawingNo} ในทะเบียนแล้ว`);
@@ -211,6 +257,7 @@ export default function App() {
     ids: string[],
     patch: Partial<Pick<Drawing, 'assignedUserId' | 'preparationStatus' | 'priority'>>
   ) => {
+    if (!requireCap((c) => c.canEditDrawingRegister, 'คุณไม่มีสิทธิ์แก้ไขทะเบียนแบบแบบกลุ่ม')) return;
     const idSet = new Set(ids);
     setDrawings((prev) => prev.map((d) => (idSet.has(d.id) ? { ...d, ...patch } : d)));
     persistRemote(() => bulkUpdateDrawingsInFirestore(ids, patch));
@@ -218,6 +265,7 @@ export default function App() {
   };
 
   const handleImportDrawings = (newItems: Drawing[]) => {
+    if (!requireCap((c) => c.canImportExcel, 'คุณไม่มีสิทธิ์นำเข้าทะเบียนแบบ')) return;
     setDrawings((prev) => [...newItems, ...prev]);
     persistRemote(() => importDrawingsInFirestore(newItems));
     showToast(`นำเข้าทะเบียนแบบใหม่ ${newItems.length} รายการเรียบร้อยแล้ว`);
@@ -270,6 +318,7 @@ export default function App() {
   };
 
   const handleReviewDecision = (drawingId: string, result: ReviewStatus, comment: string) => {
+    if (!requireCap((c) => c.canReviewDrawing, 'คุณไม่มีสิทธิ์ตรวจและอนุมัติแบบ')) return;
     const target = drawings.find((d) => d.id === drawingId);
     if (!target || !currentUser) return;
     const latestRev = target.revisions[target.revisions.length - 1];
@@ -316,17 +365,20 @@ export default function App() {
   };
 
   const handleInviteUser = (user: User) => {
+    if (!requireCap((c) => c.canManageUsers, 'เฉพาะ Administrator เท่านั้นที่จัดการผู้ใช้ได้')) return;
     setUsers((prev) => [...prev, user]);
     showToast(`เพิ่มผู้ใช้งาน ${user.nameTh} แล้ว`);
   };
 
   const handleUpdateUserRole = (userId: string, role: UserRole) => {
+    if (!requireCap((c) => c.canManageUsers, 'เฉพาะ Administrator เท่านั้นที่เปลี่ยนบทบาทผู้ใช้ได้')) return;
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));
     persistRemote(() => updateUserRoleInFirestore(userId, role));
     showToast(`เปลี่ยนบทบาทเป็น ${role}`);
   };
 
   const handleToggleUserActive = (userId: string) => {
+    if (!requireCap((c) => c.canManageUsers, 'เฉพาะ Administrator เท่านั้นที่ระงับหรือเปิดใช้งานบัญชีได้')) return;
     const target = users.find((u) => u.id === userId);
     const nextActive = target ? !target.active : true;
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, active: nextActive } : u)));
@@ -348,6 +400,7 @@ export default function App() {
   };
 
   const handleUpdateSettings = (nextSettings: SystemSettings) => {
+    if (!requireCap((c) => c.canEditSettings, 'เฉพาะ Administrator เท่านั้นที่แก้ไขการตั้งค่าระบบได้')) return;
     setSettings(nextSettings);
     persistRemote(() => saveSettingsInFirestore(nextSettings));
   };
@@ -375,15 +428,17 @@ export default function App() {
     );
   }
 
-  const activeProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0];
-  const activeDrawing = drawings.find((d) => d.id === selectedDrawingId) ?? drawings[0];
+  const caps = getRoleCapabilities(currentUser.role);
+  const safePage: PageId = canAccessPage(currentUser.role, activePage) ? activePage : 'dashboard';
+  const activeProject = scopedProjects.find((p) => p.id === selectedProjectId) ?? scopedProjects[0];
+  const activeDrawing = scopedDrawings.find((d) => d.id === selectedDrawingId) ?? scopedDrawings[0];
   const activeDrawingProject = activeDrawing
-    ? projects.find((p) => p.id === activeDrawing.projectId) ?? projects[0]
-    : projects[0];
+    ? scopedProjects.find((p) => p.id === activeDrawing.projectId) ?? scopedProjects[0]
+    : scopedProjects[0];
 
   return (
     <AppShell
-      activePage={activePage}
+      activePage={safePage}
       onNavigate={navigate}
       currentUser={currentUser}
       onLogout={() => {
@@ -393,7 +448,7 @@ export default function App() {
         setCurrentUser(null);
         setActivePage('login');
       }}
-      notifications={notifications}
+      notifications={scopedNotifications}
       onMarkRead={handleMarkRead}
       onMarkAllRead={handleMarkAllRead}
       onOpenDrawingFromNotif={openDrawing}
@@ -412,10 +467,10 @@ export default function App() {
           </div>
         }
       >
-      {activePage === 'dashboard' && (
+      {safePage === 'dashboard' && (
         <DashboardPage
-          projects={projects}
-          drawings={drawings}
+          projects={scopedProjects}
+          drawings={scopedDrawings}
           users={users}
           calendarMode={settings.calendarMode}
           onOpenDrawing={openDrawing}
@@ -433,21 +488,22 @@ export default function App() {
         />
       )}
 
-      {activePage === 'projects' && (
+      {safePage === 'projects' && (
         <ProjectsPage
-          projects={projects}
-          drawings={drawings}
+          projects={scopedProjects}
+          drawings={scopedDrawings}
           users={users}
           calendarMode={settings.calendarMode}
+          canCreateProject={caps.canCreateProject}
           onOpenProject={openProject}
           onCreateProject={handleCreateProject}
         />
       )}
 
-      {activePage === 'project-detail' && activeProject && (
+      {safePage === 'project-detail' && activeProject && (
         <ProjectDetailPage
           project={activeProject}
-          drawings={drawings}
+          drawings={scopedDrawings}
           users={users}
           calendarMode={settings.calendarMode}
           onBack={() => navigate('projects')}
@@ -466,16 +522,18 @@ export default function App() {
         />
       )}
 
-      {activePage === 'register' && (
+      {safePage === 'register' && (
         <RegisterPage
           key={`${registerProjectId}-${registerPreset ?? 'none'}`}
-          projects={projects}
-          drawings={drawings}
+          projects={scopedProjects}
+          drawings={scopedDrawings}
           users={users}
           disciplines={settings.disciplines}
           calendarMode={settings.calendarMode}
           initialProjectId={registerProjectId}
           initialFilterPreset={registerPreset}
+          canCreateDrawing={caps.canCreateDrawing}
+          canImportExcel={caps.canImportExcel}
           onOpenDrawing={openDrawing}
           onCreateDrawing={handleCreateDrawing}
           onBulkUpdateDrawings={handleBulkUpdateDrawings}
@@ -484,7 +542,7 @@ export default function App() {
         />
       )}
 
-      {activePage === 'drawing-detail' && activeDrawing && activeDrawingProject && (
+      {safePage === 'drawing-detail' && activeDrawing && activeDrawingProject && (
         <DrawingDetailPage
           drawing={activeDrawing}
           project={activeDrawingProject}
@@ -504,11 +562,11 @@ export default function App() {
         />
       )}
 
-      {activePage === 'tasks' && (
+      {safePage === 'tasks' && (
         <TasksPage
           currentUser={currentUser}
-          projects={projects}
-          drawings={drawings}
+          projects={scopedProjects}
+          drawings={scopedDrawings}
           calendarMode={settings.calendarMode}
           onUpdatePrepStatus={handleUpdatePrepStatus}
           onOpenDrawing={openDrawing}
@@ -519,12 +577,12 @@ export default function App() {
         />
       )}
 
-      {activePage === 'submission' && (
+      {safePage === 'submission' && (
         <SubmissionPage
           key={submissionDrawingId ?? 'default'}
           currentUser={currentUser}
-          projects={projects}
-          drawings={drawings}
+          projects={scopedProjects}
+          drawings={scopedDrawings}
           calendarMode={settings.calendarMode}
           initialDrawingId={submissionDrawingId}
           onSubmitRevision={handleSubmitRevision}
@@ -532,12 +590,12 @@ export default function App() {
         />
       )}
 
-      {activePage === 'review' && (
+      {safePage === 'review' && caps.canReviewDrawing && (
         <ReviewPage
           key={reviewDrawingId ?? 'default'}
           currentUser={currentUser}
-          projects={projects}
-          drawings={drawings}
+          projects={scopedProjects}
+          drawings={scopedDrawings}
           users={users}
           calendarMode={settings.calendarMode}
           initialDrawingId={reviewDrawingId}
@@ -546,13 +604,13 @@ export default function App() {
         />
       )}
 
-      {activePage === 'chat' && (
+      {safePage === 'chat' && (
         <ChatRoomsPage
           key={chatProjectId ?? 'default'}
-          projects={projects}
-          drawings={drawings}
+          projects={scopedProjects}
+          drawings={scopedDrawings}
           users={users}
-          notifications={notifications}
+          notifications={scopedNotifications}
           disciplines={settings.disciplines}
           calendarMode={settings.calendarMode}
           initialProjectId={chatProjectId}
@@ -560,10 +618,10 @@ export default function App() {
         />
       )}
 
-      {activePage === 'reports' && (
+      {safePage === 'reports' && (
         <ReportsPage
-          projects={projects}
-          drawings={drawings}
+          projects={scopedProjects}
+          drawings={scopedDrawings}
           users={users}
           disciplines={settings.disciplines}
           calendarMode={settings.calendarMode}
@@ -571,7 +629,7 @@ export default function App() {
         />
       )}
 
-      {activePage === 'users' && (
+      {safePage === 'users' && caps.canManageUsers && (
         <UsersPage
           users={users}
           projects={projects}
@@ -581,7 +639,7 @@ export default function App() {
         />
       )}
 
-      {activePage === 'settings' && (
+      {safePage === 'settings' && caps.canEditSettings && (
         <SettingsPage
           settings={settings}
           onUpdateSettings={handleUpdateSettings}

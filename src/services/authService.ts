@@ -1,10 +1,12 @@
 import {
+  GoogleAuthProvider,
   User as FirebaseUser,
   onAuthStateChanged,
   signInWithEmailAndPassword,
+  signInWithPopup,
   signOut,
 } from 'firebase/auth';
-import { doc, getDoc } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, query, where } from 'firebase/firestore';
 import { auth, db, isFirebaseConfigured } from '../lib/firebase';
 import { User, UserRole } from '../types/models';
 
@@ -27,6 +29,10 @@ function mapFirebaseErrorMessage(code?: string): string {
       return 'บัญชีนี้ถูกระงับการใช้งาน กรุณาติดต่อผู้ดูแลระบบ';
     case 'auth/too-many-requests':
       return 'มีการพยายามเข้าสู่ระบบหลายครั้งเกินไป กรุณารอสักครู่แล้วลองใหม่';
+    case 'auth/popup-closed-by-user':
+      return 'ยกเลิกการเข้าสู่ระบบด้วย Google';
+    case 'auth/popup-blocked':
+      return 'เบราว์เซอร์บล็อกหน้าต่าง Google Sign-In กรุณาอนุญาต Pop-up แล้วลองใหม่';
     default:
       return 'ไม่สามารถเข้าสู่ระบบได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง';
   }
@@ -40,9 +46,21 @@ export async function fetchUserProfile(fbUser: FirebaseUser): Promise<User> {
     throw new Error('Firestore is not initialized');
   }
 
-  const snap = await getDoc(doc(db, 'users', fbUser.uid));
+  let snap = await getDoc(doc(db, 'users', fbUser.uid));
+  let matchedId = fbUser.uid;
+  if (!snap.exists() && fbUser.email) {
+    const byEmail = await getDocs(
+      query(collection(db, 'users'), where('email', '==', fbUser.email.toLowerCase()))
+    );
+    if (!byEmail.empty) {
+      snap = byEmail.docs[0];
+      matchedId = snap.id;
+    }
+  }
   if (!snap.exists()) {
-    throw new Error('ไม่พบข้อมูลโปรไฟล์ผู้ใช้ในระบบ กรุณาติดต่อผู้ดูแลระบบ (Administrator)');
+    throw new Error(
+      `บัญชี ${fbUser.email || fbUser.uid} ยังไม่ได้รับสิทธิ์เข้าใช้งาน กรุณาติดต่อผู้ดูแลระบบ (Administrator)`
+    );
   }
 
   const data = snap.data() as Partial<User>;
@@ -52,7 +70,7 @@ export async function fetchUserProfile(fbUser: FirebaseUser): Promise<User> {
 
   const displayName = data.name || fbUser.displayName || fbUser.email || 'ONEUP User';
   return {
-    id: fbUser.uid,
+    id: matchedId,
     name: displayName,
     nameTh: data.nameTh || displayName,
     email: data.email || fbUser.email || '',
@@ -74,6 +92,28 @@ export async function loginWithFirebase(email: string, password: string): Promis
 
   try {
     const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+    return await fetchUserProfile(cred.user);
+  } catch (err: unknown) {
+    const fbErr = err as { code?: string; message?: string };
+    if (fbErr?.code) {
+      throw new Error(mapFirebaseErrorMessage(fbErr.code));
+    }
+    throw err;
+  }
+}
+
+/**
+ * Sign in with Google account (Firebase GoogleAuthProvider) and validate authorized profile.
+ */
+export async function loginWithGoogle(): Promise<User> {
+  if (!isFirebaseConfigured || !auth) {
+    throw new Error('ยังไม่ได้ตั้งค่า Firebase ในระบบ');
+  }
+
+  try {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    const cred = await signInWithPopup(auth, provider);
     return await fetchUserProfile(cred.user);
   } catch (err: unknown) {
     const fbErr = err as { code?: string; message?: string };

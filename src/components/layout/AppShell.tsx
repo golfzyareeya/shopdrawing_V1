@@ -25,6 +25,7 @@ import {
 } from '../../types/models';
 import { OneupLogo, SlideDrawer } from '../ui/Primitives';
 import { formatDateTimeDisplay } from '../../lib/dateUtils';
+import { canAccessPage } from '../../lib/permissions';
 
 interface NavItem {
   id: PageId;
@@ -109,7 +110,12 @@ export function AppShell({
     setMoreOpen(false);
   };
 
-  const secondaryItems = NAV_ITEMS.filter((i) => !MOBILE_PRIMARY_IDS.includes(i.id));
+  const allowedNavItems = NAV_ITEMS.filter((item) =>
+    canAccessPage(currentUser.role, item.id)
+  );
+  const secondaryItems = allowedNavItems.filter(
+    (i) => !MOBILE_PRIMARY_IDS.includes(i.id)
+  );
 
   return (
     <div className="min-h-screen flex bg-[#F7F6F2] text-[#141413]">
@@ -128,6 +134,8 @@ export function AppShell({
 
         <nav className="flex-1 overflow-y-auto px-3 py-5 space-y-6" aria-label="เมนูหลัก">
           {(['main', 'workflow', 'admin'] as const).map((group) => {
+            const groupItems = allowedNavItems.filter((item) => item.group === group);
+            if (groupItems.length === 0) return null;
             const groupLabel =
               group === 'main' ? 'พื้นที่ทำงานหลัก' : group === 'workflow' ? 'กระบวนการเอกสาร' : 'การกำกับดูแล';
             return (
@@ -136,7 +144,7 @@ export function AppShell({
                   {groupLabel}
                 </p>
                 <div className="space-y-0.5">
-                  {NAV_ITEMS.filter((item) => item.group === group).map((item) => {
+                  {groupItems.map((item) => {
                     const Icon = item.icon;
                     const active = isNavActive(item.id);
                     return (
@@ -207,7 +215,7 @@ export function AppShell({
         </div>
 
         <nav className="flex-1 overflow-y-auto py-4 px-2 space-y-1" aria-label="เมนูหลัก">
-          {NAV_ITEMS.map((item) => {
+          {allowedNavItems.map((item) => {
             const Icon = item.icon;
             const active = isNavActive(item.id);
             return (

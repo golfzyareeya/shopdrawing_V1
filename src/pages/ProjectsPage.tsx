@@ -17,6 +17,7 @@ interface Props {
   drawings: Drawing[];
   users: User[];
   calendarMode: CalendarDisplayMode;
+  canCreateProject?: boolean;
   onOpenProject: (projectId: string) => void;
   onCreateProject: (project: Project) => void;
 }
@@ -28,6 +29,7 @@ export function ProjectsPage({
   drawings,
   users,
   calendarMode,
+  canCreateProject = true,
   onOpenProject,
   onCreateProject,
 }: Props) {
@@ -105,14 +107,16 @@ export function ProjectsPage({
         title="โครงการทั้งหมด"
         description="จัดการข้อมูลโครงการ กำหนดวันเริ่มก่อสร้าง (Day 0) และสิทธิ์ทีมงาน พร้อมป้องกันการลบรหัสโครงการที่เก็บถาวร"
         actions={
-          <button
-            type="button"
-            onClick={() => setCreateOpen(true)}
-            className="h-10 px-4 inline-flex items-center gap-2 text-xs font-medium bg-[#141413] text-white hover:bg-[#262623] rounded-sm transition-colors whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            สร้างโครงการใหม่
-          </button>
+          canCreateProject ? (
+            <button
+              type="button"
+              onClick={() => setCreateOpen(true)}
+              className="h-10 px-4 inline-flex items-center gap-2 text-xs font-medium bg-[#141413] text-white hover:bg-[#262623] rounded-sm transition-colors whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              สร้างโครงการใหม่
+            </button>
+          ) : undefined
         }
       />
 
