@@ -22,7 +22,6 @@ function getGenAIClient(): GoogleGenAI | null {
   return new GoogleGenAI({
     apiKey,
     ...(isVertexKey ? { vertexai: true } : {}),
-    httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 }
 
@@ -158,11 +157,13 @@ export async function handleProjectChat(rawBody: unknown): Promise<ProjectChatRe
     console.error('[project-chat] upstream error:', status, e?.message);
 
     if (status === 400 || status === 401 || status === 403) {
+      const safeDetail = typeof e?.message === 'string' ? e.message.slice(0, 300) : '';
       return {
         status,
         body: {
           error:
-            'ไม่สามารถยืนยันการเชื่อมต่อบริการตอบคำถามได้ กรุณาตรวจสอบ GEMINI_API_KEY ใน Railway / Vercel Variables',
+            'ไม่สามารถยืนยันการเชื่อมต่อบริการตอบคำถามได้ กรุณาตรวจสอบ GEMINI_API_KEY ใน Railway / Vercel Variables (ต้องเป็นคีย์ที่เปิดสิทธิ์ Gemini / Vertex AI API แล้ว)',
+          ...(safeDetail ? { detail: safeDetail } : {}),
         },
       };
     }
