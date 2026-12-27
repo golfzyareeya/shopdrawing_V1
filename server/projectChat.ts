@@ -15,10 +15,13 @@ const MAX_CONTEXT_LEN = 120000;
 const MAX_HISTORY_TURNS = 12;
 
 function getGenAIClient(): GoogleGenAI | null {
-  const apiKey = process.env.GEMINI_API_KEY;
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
+  const isVertexKey =
+    apiKey.startsWith('AQ.') || process.env.GOOGLE_GENAI_USE_VERTEXAI === 'true';
   return new GoogleGenAI({
     apiKey,
+    ...(isVertexKey ? { vertexai: true } : {}),
     httpOptions: { headers: { 'User-Agent': 'aistudio-build' } },
   });
 }
@@ -154,7 +157,7 @@ export async function handleProjectChat(rawBody: unknown): Promise<ProjectChatRe
     const status = typeof e?.status === 'number' ? e.status : 500;
     console.error('[project-chat] upstream error:', status, e?.message);
 
-    if (status === 400 || status === 403) {
+    if (status === 400 || status === 401 || status === 403) {
       return {
         status,
         body: {
