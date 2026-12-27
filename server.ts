@@ -17,6 +17,35 @@ async function startServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '512kb' }));
 
+  const configuredOrigins = (process.env.CORS_ORIGINS || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (process.env.APP_URL) {
+    configuredOrigins.push(process.env.APP_URL.trim().replace(/\/$/, ''));
+  }
+
+  app.use('/api', (req, res, next) => {
+    const origin = req.headers.origin;
+    const isAllowed =
+      Boolean(origin) &&
+      (configuredOrigins.includes(origin as string) ||
+        /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin as string) ||
+        /^http:\/\/localhost:\d+$/i.test(origin as string));
+
+    if (isAllowed && origin) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.post('/api/project-chat', async (req: Request, res: Response) => {
     const result = await handleProjectChat(req.body);
     res.status(result.status).json(result.body);
