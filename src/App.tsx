@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
 import {
   Drawing,
   DrawingRevision,
@@ -22,17 +22,40 @@ import { AppShell } from './components/layout/AppShell';
 import { Toast } from './components/ui/Primitives';
 import { LoginPage } from './pages/LoginPage';
 import { DashboardPage } from './pages/DashboardPage';
-import { ProjectsPage } from './pages/ProjectsPage';
-import { ProjectDetailPage } from './pages/ProjectDetailPage';
-import { RegisterPage } from './pages/RegisterPage';
-import { DrawingDetailPage } from './pages/DrawingDetailPage';
-import { TasksPage } from './pages/TasksPage';
-import { SubmissionPage } from './pages/SubmissionPage';
-import { ReviewPage } from './pages/ReviewPage';
-import { ChatRoomsPage } from './pages/ChatRoomsPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { UsersPage } from './pages/UsersPage';
-import { SettingsPage } from './pages/SettingsPage';
+
+const ProjectsPage = lazy(() =>
+  import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage }))
+);
+const ProjectDetailPage = lazy(() =>
+  import('./pages/ProjectDetailPage').then((m) => ({ default: m.ProjectDetailPage }))
+);
+const RegisterPage = lazy(() =>
+  import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage }))
+);
+const DrawingDetailPage = lazy(() =>
+  import('./pages/DrawingDetailPage').then((m) => ({ default: m.DrawingDetailPage }))
+);
+const TasksPage = lazy(() =>
+  import('./pages/TasksPage').then((m) => ({ default: m.TasksPage }))
+);
+const SubmissionPage = lazy(() =>
+  import('./pages/SubmissionPage').then((m) => ({ default: m.SubmissionPage }))
+);
+const ReviewPage = lazy(() =>
+  import('./pages/ReviewPage').then((m) => ({ default: m.ReviewPage }))
+);
+const ChatRoomsPage = lazy(() =>
+  import('./pages/ChatRoomsPage').then((m) => ({ default: m.ChatRoomsPage }))
+);
+const ReportsPage = lazy(() =>
+  import('./pages/ReportsPage').then((m) => ({ default: m.ReportsPage }))
+);
+const UsersPage = lazy(() =>
+  import('./pages/UsersPage').then((m) => ({ default: m.UsersPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<User | null>(MOCK_USERS[1]);
@@ -259,6 +282,13 @@ export default function App() {
       calendarMode={settings.calendarMode}
       pendingReviewCount={pendingReviewCount}
     >
+      <Suspense
+        fallback={
+          <div className="py-16 text-center text-xs tracking-wide text-[#6E6C62]">
+            กำลังโหลดหน้าจอ...
+          </div>
+        }
+      >
       {activePage === 'dashboard' && (
         <DashboardPage
           projects={projects}
@@ -435,6 +465,7 @@ export default function App() {
           onToast={showToast}
         />
       )}
+      </Suspense>
 
       <Toast
         message={toast?.message ?? null}
