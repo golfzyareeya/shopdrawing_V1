@@ -2,6 +2,22 @@ import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react
 import { isFirebaseConfigured } from './lib/firebase';
 import { logoutFromFirebase, subscribeAuthSession } from './services/authService';
 import {
+  bulkUpdateDrawingsInFirestore,
+  createDrawingInFirestore,
+  createProjectInFirestore,
+  importDrawingsInFirestore,
+  loadWorkspaceDataFromFirestore,
+  markAllNotificationsReadInFirestore,
+  markNotificationReadInFirestore,
+  saveSettingsInFirestore,
+  submitReviewDecisionInFirestore,
+  submitRevisionInFirestore,
+  toggleUserActiveInFirestore,
+  updateDrawingPrepStatusInFirestore,
+  updateProjectInFirestore,
+  updateUserRoleInFirestore,
+} from './services/firestoreService';
+import {
   Drawing,
   DrawingRevision,
   NotificationItem,
@@ -77,11 +93,14 @@ export default function App() {
     return unsubscribe;
   }, []);
 
-  const [users, setUsers] = useState<User[]>(MOCK_USERS);
-  const [projects, setProjects] = useState<Project[]>(MOCK_PROJECTS);
-  const [drawings, setDrawings] = useState<Drawing[]>(MOCK_DRAWINGS);
-  const [notifications, setNotifications] = useState<NotificationItem[]>(MOCK_NOTIFICATIONS);
+  const [users, setUsers] = useState<User[]>(isFirebaseConfigured ? [] : MOCK_USERS);
+  const [projects, setProjects] = useState<Project[]>(isFirebaseConfigured ? [] : MOCK_PROJECTS);
+  const [drawings, setDrawings] = useState<Drawing[]>(isFirebaseConfigured ? [] : MOCK_DRAWINGS);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(
+    isFirebaseConfigured ? [] : MOCK_NOTIFICATIONS
+  );
   const [settings, setSettings] = useState<SystemSettings>(DEFAULT_SETTINGS);
+  const [dataLoading, setDataLoading] = useState<boolean>(false);
 
   // Navigation context
   const [selectedProjectId, setSelectedProjectId] = useState<string>(MOCK_PROJECTS[0].id);
@@ -97,6 +116,49 @@ export default function App() {
   const showToast = useCallback((message: string, type: 'success' | 'error' = 'success') => {
     setToast({ message, type });
   }, []);
+
+  useEffect(() => {
+    if (!isFirebaseConfigured || !currentUser) return;
+    let active = true;
+    setDataLoading(true);
+    loadWorkspaceDataFromFirestore(currentUser)
+      .then((snap) => {
+        if (!active) return;
+        setUsers(snap.users);
+        setProjects(snap.projects);
+        setDrawings(snap.drawings);
+        setNotifications(snap.notifications);
+        if (snap.settings) setSettings(snap.settings);
+        if (snap.projects[0]) setSelectedProjectId(snap.projects[0].id);
+        if (snap.drawings[0]) setSelectedDrawingId(snap.drawings[0].id);
+      })
+      .catch((err: unknown) => {
+        if (!active) return;
+        showToast(
+          err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลจาก Firestore ได้',
+          'error'
+        );
+      })
+      .finally(() => {
+        if (active) setDataLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [currentUser, showToast]);
+
+  const persistRemote = useCallback(
+    (task: () => Promise<void>) => {
+      if (!isFirebaseConfigured) return;
+      void task().catch((err: unknown) => {
+        showToast(
+          err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการบันทึกลงฐานข้อมูล',
+          'error'
+        );
+      });
+    },
+    [showToast]
+  );
 
   const navigate = useCallback((page: PageId) => {
     if (page === 'register') {
@@ -126,19 +188,22 @@ export default function App() {
     [drawings]
   );
 
-  // Mutations (Phase 1 client state; swapped to Firestore in Phase 2+)
+  // Mutations (sync to Firestore when Firebase is configured; client state in Prototype mode)
   const handleCreateProject = (project: Project) => {
     setProjects((prev) => [project, ...prev]);
+    persistRemote(() => createProjectInFirestore(project));
     showToast(`สร้างโครงการ ${project.code} เรียบร้อยแล้ว`);
   };
 
   const handleUpdateProject = (updated: Project) => {
     setProjects((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    persistRemote(() => updateProjectInFirestore(updated));
     showToast(`อัปเดตข้อมูลโครงการ ${updated.code} เรียบร้อยแล้ว`);
   };
 
   const handleCreateDrawing = (drawing: Drawing) => {
     setDrawings((prev) => [drawing, ...prev]);
+    persistRemote(() => createDrawingInFirestore(drawing));
     showToast(`เพิ่มรายการแบบ ${drawing.drawingNo} ในทะเบียนแล้ว`);
   };
 
@@ -148,11 +213,13 @@ export default function App() {
   ) => {
     const idSet = new Set(ids);
     setDrawings((prev) => prev.map((d) => (idSet.has(d.id) ? { ...d, ...patch } : d)));
+    persistRemote(() => bulkUpdateDrawingsInFirestore(ids, patch));
     showToast(`อัปเดตแบบจำนวน ${ids.length} รายการเรียบร้อยแล้ว`);
   };
 
   const handleImportDrawings = (newItems: Drawing[]) => {
     setDrawings((prev) => [...newItems, ...prev]);
+    persistRemote(() => importDrawingsInFirestore(newItems));
     showToast(`นำเข้าทะเบียนแบบใหม่ ${newItems.length} รายการเรียบร้อยแล้ว`);
   };
 
@@ -160,6 +227,7 @@ export default function App() {
     setDrawings((prev) =>
       prev.map((d) => (d.id === drawingId ? { ...d, preparationStatus: status } : d))
     );
+    persistRemote(() => updateDrawingPrepStatusInFirestore(drawingId, status));
     showToast(`เปลี่ยนสถานะการจัดทำเป็น ${status}`);
   };
 
@@ -179,9 +247,8 @@ export default function App() {
           : d
       )
     );
-    if (target) {
-      setNotifications((prev) => [
-        {
+    const notif: NotificationItem | undefined = target
+      ? {
           id: `n-${Date.now()}`,
           recipientId: target.reviewerId,
           projectId: target.projectId,
@@ -191,9 +258,13 @@ export default function App() {
           message: `${target.drawingNo} ${revision.revisionNo} ถูกส่งเข้าคิวรอตรวจอนุมัติแล้ว`,
           createdAt: new Date().toISOString(),
           read: false,
-        },
-        ...prev,
-      ]);
+        }
+      : undefined;
+    if (notif) {
+      setNotifications((prev) => [notif, ...prev]);
+    }
+    persistRemote(() => submitRevisionInFirestore(drawingId, revision, notif));
+    if (target) {
       showToast(`ส่งเอกสาร ${target.drawingNo} (${revision.revisionNo}) เรียบร้อยแล้ว`);
     }
   };
@@ -223,25 +294,24 @@ export default function App() {
           : d
       )
     );
-    setNotifications((prev) => [
-      {
-        id: `n-${Date.now()}`,
-        recipientId: target.assignedUserId,
-        projectId: target.projectId,
-        drawingId: target.id,
-        type: result === ReviewStatus.Approved ? 'approved' : 'revise_requested',
-        title:
-          result === ReviewStatus.Approved
-            ? 'อนุมัติแบบเรียบร้อย'
-            : result === ReviewStatus.ReviseResubmit
-            ? 'แจ้งแก้ไขแบบ (Revise & Resubmit)'
-            : 'ไม่อนุมัติแบบ (Rejected)',
-        message: `${target.drawingNo} (${target.currentRevision}): ${comment}`,
-        createdAt: new Date().toISOString(),
-        read: false,
-      },
-      ...prev,
-    ]);
+    const notif: NotificationItem = {
+      id: `n-${Date.now()}`,
+      recipientId: target.assignedUserId,
+      projectId: target.projectId,
+      drawingId: target.id,
+      type: result === ReviewStatus.Approved ? 'approved' : 'revise_requested',
+      title:
+        result === ReviewStatus.Approved
+          ? 'อนุมัติแบบเรียบร้อย'
+          : result === ReviewStatus.ReviseResubmit
+          ? 'แจ้งแก้ไขแบบ (Revise & Resubmit)'
+          : 'ไม่อนุมัติแบบ (Rejected)',
+      message: `${target.drawingNo} (${target.currentRevision}): ${comment}`,
+      createdAt: new Date().toISOString(),
+      read: false,
+    };
+    setNotifications((prev) => [notif, ...prev]);
+    persistRemote(() => submitReviewDecisionInFirestore(drawingId, log, result, notif));
     showToast(`บันทึกผลการตรวจ ${target.drawingNo} เรียบร้อยแล้ว`);
   };
 
@@ -252,20 +322,34 @@ export default function App() {
 
   const handleUpdateUserRole = (userId: string, role: UserRole) => {
     setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, role } : u)));
+    persistRemote(() => updateUserRoleInFirestore(userId, role));
     showToast(`เปลี่ยนบทบาทเป็น ${role}`);
   };
 
   const handleToggleUserActive = (userId: string) => {
-    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, active: !u.active } : u)));
+    const target = users.find((u) => u.id === userId);
+    const nextActive = target ? !target.active : true;
+    setUsers((prev) => prev.map((u) => (u.id === userId ? { ...u, active: nextActive } : u)));
+    persistRemote(() => toggleUserActiveInFirestore(userId, nextActive));
     showToast('อัปเดตสถานะบัญชีผู้ใช้เรียบร้อยแล้ว');
   };
 
   const handleMarkRead = (id: string) => {
     setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, read: true } : n)));
+    persistRemote(() => markNotificationReadInFirestore(id));
   };
 
   const handleMarkAllRead = () => {
+    const unreadIds = notifications.filter((n) => !n.read).map((n) => n.id);
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    if (unreadIds.length > 0) {
+      persistRemote(() => markAllNotificationsReadInFirestore(unreadIds));
+    }
+  };
+
+  const handleUpdateSettings = (nextSettings: SystemSettings) => {
+    setSettings(nextSettings);
+    persistRemote(() => saveSettingsInFirestore(nextSettings));
   };
 
   if (authLoading) {
@@ -293,7 +377,9 @@ export default function App() {
 
   const activeProject = projects.find((p) => p.id === selectedProjectId) ?? projects[0];
   const activeDrawing = drawings.find((d) => d.id === selectedDrawingId) ?? drawings[0];
-  const activeDrawingProject = projects.find((p) => p.id === activeDrawing.projectId) ?? projects[0];
+  const activeDrawingProject = activeDrawing
+    ? projects.find((p) => p.id === activeDrawing.projectId) ?? projects[0]
+    : projects[0];
 
   return (
     <AppShell
@@ -314,6 +400,11 @@ export default function App() {
       calendarMode={settings.calendarMode}
       pendingReviewCount={pendingReviewCount}
     >
+      {dataLoading ? (
+        <div className="py-16 text-center text-xs tracking-wide text-[#6E6C62]">
+          กำลังโหลดข้อมูลโครงการจากฐานข้อมูล...
+        </div>
+      ) : (
       <Suspense
         fallback={
           <div className="py-16 text-center text-xs tracking-wide text-[#6E6C62]">
@@ -493,11 +584,12 @@ export default function App() {
       {activePage === 'settings' && (
         <SettingsPage
           settings={settings}
-          onUpdateSettings={setSettings}
+          onUpdateSettings={handleUpdateSettings}
           onToast={showToast}
         />
       )}
       </Suspense>
+      )}
 
       <Toast
         message={toast?.message ?? null}
