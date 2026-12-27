@@ -1,0 +1,26 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAllowedDrawingFile() {
+      return request.resource.size > 0 &&
+        request.resource.size <= 50 * 1024 * 1024 &&
+        (
+          request.resource.name.matches('.*\\.(pdf|PDF)$') ||
+          request.resource.name.matches('.*\\.(dwg|DWG)$') ||
+          request.resource.name.matches('.*\\.(xlsx|xls|XLSX|XLS)$')
+        );
+    }
+
+    // Shop Drawing revision files: immutable once uploaded
+    match /projects/{projectId}/drawings/{drawingId}/{revisionNo}/{fileName} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isAllowedDrawingFile();
+      allow update, delete: if false; // Never overwrite or delete previous revision files
+    }
+  }
+}

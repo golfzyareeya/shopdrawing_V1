@@ -1,0 +1,115 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userPath() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    function hasProfile() {
+      return isSignedIn() && exists(userPath());
+    }
+
+    function userData() {
+      return get(userPath()).data;
+    }
+
+    function isActiveUser() {
+      return hasProfile() && userData().active == true;
+    }
+
+    function role() {
+      return userData().role;
+    }
+
+    function isAdmin() {
+      return isActiveUser() && role() == 'Administrator';
+    }
+
+    function isPM() {
+      return isActiveUser() && role() == 'Project Manager';
+    }
+
+    function isDocController() {
+      return isActiveUser() && role() == 'Document Controller';
+    }
+
+    function isAssignedToProject(projectId) {
+      return isActiveUser() && (
+        isAdmin() ||
+        projectId in userData().assignedProjectIds
+      );
+    }
+
+    // Users collection
+    match /users/{userId} {
+      allow read: if isSignedIn() && (
+        request.auth.uid == userId ||
+        isAdmin() ||
+        isPM() ||
+        isDocController()
+      );
+      allow create, update: if isAdmin();
+      allow delete: if false; // Deactivate via active: false instead of deleting
+    }
+
+    // Projects collection
+    match /projects/{projectId} {
+      allow read: if isAssignedToProject(projectId);
+      allow create: if isAdmin() || isPM();
+      allow update: if isAdmin() || (isPM() && isAssignedToProject(projectId));
+      allow delete: if false; // Never hard-delete projects; use status: 'Archived'
+    }
+
+    // Drawings & immutable subcollections (revisions, reviewLogs)
+    match /drawings/{drawingId} {
+      allow read: if isAssignedToProject(resource.data.projectId);
+      allow create: if (isAdmin() || isPM() || isDocController()) &&
+        isAssignedToProject(request.resource.data.projectId);
+      allow update: if isAssignedToProject(resource.data.projectId) &&
+        request.resource.data.projectId == resource.data.projectId;
+      allow delete: if false;
+
+      match /revisions/{revisionId} {
+        allow read: if isAssignedToProject(
+          get(/databases/$(database)/documents/drawings/$(drawingId)).data.projectId
+        );
+        allow create: if isAssignedToProject(
+          get(/databases/$(database)/documents/drawings/$(drawingId)).data.projectId
+        );
+        allow update, delete: if false; // Preserve revision history
+      }
+
+      match /reviewLogs/{logId} {
+        allow read: if isAssignedToProject(
+          get(/databases/$(database)/documents/drawings/$(drawingId)).data.projectId
+        );
+        allow create: if (isAdmin() || isPM() || isDocController()) &&
+          isAssignedToProject(
+            get(/databases/$(database)/documents/drawings/$(drawingId)).data.projectId
+          );
+        allow update, delete: if false; // Preserve approval audit trail
+      }
+    }
+
+    // User-scoped notifications
+    match /notifications/{notificationId} {
+      allow read: if isActiveUser() && resource.data.recipientId == request.auth.uid;
+      allow update: if isActiveUser() &&
+        resource.data.recipientId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      allow create: if isAdmin() || isPM() || isDocController();
+      allow delete: if false;
+    }
+
+    // System settings
+    match /settings/{docId} {
+      allow read: if isActiveUser();
+      allow write: if isAdmin();
+    }
+  }
+}

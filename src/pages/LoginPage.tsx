@@ -1,19 +1,24 @@
 import React, { useState } from 'react';
-import { ArrowRight, AlertCircle } from 'lucide-react';
+import { ArrowRight, AlertCircle, Loader2 } from 'lucide-react';
 import { User } from '../types/models';
 import { LOGIN_HERO_IMAGE } from '../data/mockData';
 import { OneupLogo } from '../components/ui/Primitives';
+import { isFirebaseConfigured } from '../lib/firebase';
+import { loginWithFirebase } from '../services/authService';
 
 interface Props {
   users: User[];
   onLogin: (user: User) => void;
 }
 
-export function LoginPage({ users, onLogin }: Props) {
+export function LoginPage({ users, onLogin, initialError = '' }: Props & { initialError?: string }) {
   const [selectedUserId, setSelectedUserId] = useState(users[1]?.id ?? users[0].id);
-  const [email, setEmail] = useState(users[1]?.email ?? users[0].email);
-  const [password, setPassword] = useState('••••••••');
-  const [error, setError] = useState('');
+  const [email, setEmail] = useState(
+    isFirebaseConfigured ? '' : users[1]?.email ?? users[0].email
+  );
+  const [password, setPassword] = useState(isFirebaseConfigured ? '' : '••••••••');
+  const [error, setError] = useState(initialError);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSelectRole = (user: User) => {
     setSelectedUserId(user.id);
@@ -21,7 +26,7 @@ export function LoginPage({ users, onLogin }: Props) {
     setError('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim() || !email.includes('@')) {
       setError('กรุณากรอกอีเมลองค์กรให้ถูกต้อง');
@@ -31,6 +36,21 @@ export function LoginPage({ users, onLogin }: Props) {
       setError('กรุณากรอกรหัสผ่าน');
       return;
     }
+
+    if (isFirebaseConfigured) {
+      setIsSubmitting(true);
+      setError('');
+      try {
+        const user = await loginWithFirebase(email, password);
+        onLogin(user);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'ไม่สามารถเข้าสู่ระบบได้');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     const matched = users.find((u) => u.email.toLowerCase() === email.trim().toLowerCase()) ??
       users.find((u) => u.id === selectedUserId) ??
       users[0];
@@ -76,7 +96,9 @@ export function LoginPage({ users, onLogin }: Props) {
       <div className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between px-6 sm:px-10 md:px-14 py-8 md:py-12 bg-white">
         <div className="flex items-center justify-between">
           <OneupLogo className="h-9" />
-          <span className="text-[11px] text-[#6E6C62] font-mono">Phase 1 UI</span>
+          <span className="text-[11px] text-[#6E6C62] font-mono">
+            {isFirebaseConfigured ? 'Firebase Auth' : 'Phase 1 UI'}
+          </span>
         </div>
 
         <div className="w-full max-w-md mx-auto my-10">
@@ -131,43 +153,56 @@ export function LoginPage({ users, onLogin }: Props) {
 
             <button
               type="submit"
-              className="w-full h-12 bg-[#141413] hover:bg-[#262623] text-white text-sm font-medium rounded-sm inline-flex items-center justify-center gap-2 transition-colors"
+              disabled={isSubmitting}
+              className="w-full h-12 bg-[#141413] hover:bg-[#262623] disabled:opacity-60 text-white text-sm font-medium rounded-sm inline-flex items-center justify-center gap-2 transition-colors"
             >
-              เข้าสู่ระบบ
-              <ArrowRight className="w-4 h-4" />
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  กำลังเข้าสู่ระบบ...
+                </>
+              ) : (
+                <>
+                  เข้าสู่ระบบ
+                  <ArrowRight className="w-4 h-4" />
+                </>
+              )}
             </button>
           </form>
 
-          {/* Role Switcher for Phase 1 Prototype Inspection */}
-          <div className="mt-8 pt-6 hairline-t">
-            <p className="text-xs font-medium text-[#6E6C62] mb-3">
-              เลือกบทบาทเพื่อทดสอบต้นแบบ Phase 1 (ข้อมูลจำลองชั่วคราว)
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-              {users.filter((u) => u.active).slice(0, 4).map((user) => {
-                const selected = selectedUserId === user.id;
-                return (
-                  <button
-                    key={user.id}
-                    type="button"
-                    onClick={() => handleSelectRole(user)}
-                    className={`text-left px-3 py-2.5 rounded-sm hairline transition-colors ${
-                      selected
-                        ? 'bg-[#EFECE5] border-[#141413]'
-                        : 'bg-white hover:bg-[#F7F6F2]'
-                    }`}
-                  >
-                    <p className="text-xs font-semibold text-[#141413] truncate">{user.role}</p>
-                    <p className="text-[11px] text-[#6E6C62] truncate mt-0.5">{user.nameTh}</p>
-                  </button>
-                );
-              })}
+          {!isFirebaseConfigured && (
+            <div className="mt-8 pt-6 hairline-t">
+              <p className="text-xs font-medium text-[#6E6C62] mb-3">
+                เลือกบทบาทเพื่อทดสอบต้นแบบ Phase 1 (ข้อมูลจำลองชั่วคราว)
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {users.filter((u) => u.active).slice(0, 4).map((user) => {
+                  const selected = selectedUserId === user.id;
+                  return (
+                    <button
+                      key={user.id}
+                      type="button"
+                      onClick={() => handleSelectRole(user)}
+                      className={`text-left px-3 py-2.5 rounded-sm hairline transition-colors ${
+                        selected
+                          ? 'bg-[#EFECE5] border-[#141413]'
+                          : 'bg-white hover:bg-[#F7F6F2]'
+                      }`}
+                    >
+                      <p className="text-xs font-semibold text-[#141413] truncate">{user.role}</p>
+                      <p className="text-[11px] text-[#6E6C62] truncate mt-0.5">{user.nameTh}</p>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
-          </div>
+          )}
         </div>
 
         <p className="text-[11px] text-[#6E6C62] leading-relaxed">
-          © 2569 ONEUP Company Limited · ยังไม่เชื่อมต่อ Firebase ใน Phase 1 (เตรียมเชื่อมต่อใน Phase 2)
+          {isFirebaseConfigured
+            ? '© 2569 ONEUP Company Limited · เชื่อมต่อ Firebase Authentication แล้ว'
+            : '© 2569 ONEUP Company Limited · โหมดต้นแบบ (ตั้งค่า VITE_FIREBASE_* เพื่อเปิดใช้ Firebase)'}
         </p>
       </div>
     </div>

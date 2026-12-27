@@ -1,4 +1,6 @@
-import { Suspense, lazy, useCallback, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { isFirebaseConfigured } from './lib/firebase';
+import { logoutFromFirebase, subscribeAuthSession } from './services/authService';
 import {
   Drawing,
   DrawingRevision,
@@ -58,8 +60,22 @@ const SettingsPage = lazy(() =>
 );
 
 export default function App() {
-  const [currentUser, setCurrentUser] = useState<User | null>(MOCK_USERS[1]);
+  const [currentUser, setCurrentUser] = useState<User | null>(
+    isFirebaseConfigured ? null : MOCK_USERS[1]
+  );
+  const [authLoading, setAuthLoading] = useState<boolean>(isFirebaseConfigured);
+  const [authError, setAuthError] = useState<string>('');
   const [activePage, setActivePage] = useState<PageId>('dashboard');
+
+  useEffect(() => {
+    if (!isFirebaseConfigured) return;
+    const unsubscribe = subscribeAuthSession((user, error) => {
+      setCurrentUser(user);
+      setAuthError(error ?? '');
+      setAuthLoading(false);
+    });
+    return unsubscribe;
+  }, []);
 
   const [users, setUsers] = useState<User[]>(MOCK_USERS);
   const [projects, setProjects] = useState<Project[]>(MOCK_PROJECTS);
@@ -252,11 +268,21 @@ export default function App() {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   };
 
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F7F6F2] text-xs tracking-wide text-[#6E6C62]">
+        กำลังตรวจสอบสิทธิ์การเข้าใช้งาน...
+      </div>
+    );
+  }
+
   if (!currentUser || activePage === 'login') {
     return (
       <LoginPage
         users={users}
+        initialError={authError}
         onLogin={(user) => {
+          setAuthError('');
           setCurrentUser(user);
           setActivePage('dashboard');
           showToast(`ยินดีต้อนรับ ${user.nameTh} (${user.role})`);
@@ -274,7 +300,13 @@ export default function App() {
       activePage={activePage}
       onNavigate={navigate}
       currentUser={currentUser}
-      onLogout={() => setActivePage('login')}
+      onLogout={() => {
+        if (isFirebaseConfigured) {
+          void logoutFromFirebase();
+        }
+        setCurrentUser(null);
+        setActivePage('login');
+      }}
       notifications={notifications}
       onMarkRead={handleMarkRead}
       onMarkAllRead={handleMarkAllRead}
