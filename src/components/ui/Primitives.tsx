@@ -3,7 +3,7 @@ import { X, AlertCircle, CheckCircle2, FolderOpen } from 'lucide-react';
 import { PreparationStatus, ReviewStatus } from '../../types/models';
 import { PREP_STATUS_META, REVIEW_STATUS_META } from '../../lib/statusHelpers';
 
-export const ONEUP_LOGO_URL = '/assets/aistudio/image_4466c37b.png';
+export const ONEUP_LOGO_URL = '/assets/oneup-logo.png';
 
 export function OneupLogo({ className = 'h-8' }: { className?: string }) {
   return (
