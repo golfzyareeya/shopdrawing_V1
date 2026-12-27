@@ -78,7 +78,7 @@ export async function handleProjectChat(rawBody: unknown): Promise<ProjectChatRe
         status: 503,
         body: {
           error:
-            'ระบบยังไม่ได้ตั้งค่า GEMINI_API_KEY กรุณาตรวจสอบใน Settings > Secrets ก่อนใช้งานช่องแชทครับ',
+            'ระบบยังไม่ได้ตั้งค่า GEMINI_API_KEY กรุณาเพิ่มคีย์ใน Railway Variables หรือ Vercel Environment Variables ก่อนใช้งานช่องแชทครับ',
         },
       };
     }
@@ -119,28 +119,28 @@ export async function handleProjectChat(rawBody: unknown): Promise<ProjectChatRe
       projectContext
     );
 
-    const inputSteps = [
+    const contents = [
       ...history.map((turn) => ({
-        type: turn.role === 'user' ? ('user_input' as const) : ('model_output' as const),
-        content: [{ type: 'text' as const, text: turn.text }],
+        role: turn.role === 'user' ? ('user' as const) : ('model' as const),
+        parts: [{ text: turn.text }],
       })),
       {
-        type: 'user_input' as const,
-        content: [{ type: 'text' as const, text: question }],
+        role: 'user' as const,
+        parts: [{ text: question }],
       },
     ];
 
-    const interaction = await ai.interactions.create({
-      model: 'gemini-helium',
-      system_instruction: systemInstruction,
-      input: inputSteps,
-      generation_config: {
-        thinking_level: 'minimal',
+    const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+    const response = await ai.models.generateContent({
+      model: modelName,
+      contents,
+      config: {
+        systemInstruction,
+        temperature: 0.2,
       },
-      store: false,
     });
 
-    const answer = interaction.output_text?.trim();
+    const answer = response.text?.trim();
     if (!answer) {
       return {
         status: 502,
@@ -159,7 +159,7 @@ export async function handleProjectChat(rawBody: unknown): Promise<ProjectChatRe
         status,
         body: {
           error:
-            'ไม่สามารถยืนยันการเชื่อมต่อบริการตอบคำถามได้ กรุณาตรวจสอบ API Key ใน Settings > Secrets',
+            'ไม่สามารถยืนยันการเชื่อมต่อบริการตอบคำถามได้ กรุณาตรวจสอบ GEMINI_API_KEY ใน Railway / Vercel Variables',
         },
       };
     }
