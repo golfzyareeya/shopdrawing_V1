@@ -39,6 +39,23 @@ function requireDb() {
   return db;
 }
 
+async function mapWithConcurrency<T, R>(
+  items: T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIdx = 0;
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      results[idx] = await worker(items[idx]);
+    }
+  });
+  await Promise.all(runners);
+  return results;
+}
+
 /**
  * Load all authorized workspace data for the signed-in user from Cloud Firestore.
  */
@@ -46,12 +63,6 @@ export async function loadWorkspaceDataFromFirestore(
   currentUser: User
 ): Promise<WorkspaceSnapshot> {
   const firestore = requireDb();
-
-  const usersSnap = await getDocs(collection(firestore, 'users'));
-  const users: User[] = usersSnap.docs.map((d) => ({
-    ...(d.data() as Omit<User, 'id'>),
-    id: d.id,
-  }));
 
   const projectsQuery =
     currentUser.role === UserRole.Admin
@@ -63,63 +74,83 @@ export async function loadWorkspaceDataFromFirestore(
         )
       : null;
 
-  const projects: Project[] = projectsQuery
-    ? (await getDocs(projectsQuery)).docs.map((d) => ({
+  const [usersSnap, projectsSnap, notifSnap, settingsSnap] = await Promise.all([
+    getDocs(collection(firestore, 'users')),
+    projectsQuery ? getDocs(projectsQuery) : Promise.resolve(null),
+    getDocs(
+      query(
+        collection(firestore, 'notifications'),
+        where('recipientId', '==', currentUser.id)
+      )
+    ),
+    getDoc(doc(firestore, 'settings', 'system')),
+  ]);
+
+  const users: User[] = usersSnap.docs.map((d) => ({
+    ...(d.data() as Omit<User, 'id'>),
+    id: d.id,
+  }));
+
+  const projects: Project[] = projectsSnap
+    ? projectsSnap.docs.map((d) => ({
         ...(d.data() as Omit<Project, 'id'>),
         id: d.id,
       }))
     : [];
 
-  const drawingsSnap = await getDocs(collection(firestore, 'drawings'));
-  const allowedProjectIds = new Set(projects.map((p) => p.id));
-
-  const drawings: Drawing[] = await Promise.all(
-    drawingsSnap.docs
-      .filter((d) => allowedProjectIds.has((d.data() as { projectId?: string }).projectId ?? ''))
-      .map(async (d) => {
-        const base = d.data() as Omit<Drawing, 'id' | 'revisions' | 'reviewLogs'>;
-        const [revSnap, logSnap] = await Promise.all([
-          getDocs(
-            query(
-              collection(firestore, 'drawings', d.id, 'revisions'),
-              orderBy('uploadedAt', 'asc')
+  const projectIds = projects.map((p) => p.id);
+  const drawingDocs =
+    currentUser.role === UserRole.Admin
+      ? (await getDocs(collection(firestore, 'drawings'))).docs
+      : (
+          await Promise.all(
+            Array.from({ length: Math.ceil(projectIds.length / 30) }, (_, i) =>
+              getDocs(
+                query(
+                  collection(firestore, 'drawings'),
+                  where('projectId', 'in', projectIds.slice(i * 30, (i + 1) * 30))
+                )
+              )
             )
-          ),
-          getDocs(
-            query(
-              collection(firestore, 'drawings', d.id, 'reviewLogs'),
-              orderBy('actionAt', 'asc')
-            )
-          ),
-        ]);
+          )
+        ).flatMap((snap) => snap.docs);
 
-        return {
-          ...base,
-          id: d.id,
-          revisions: revSnap.docs.map((r) => ({
-            ...(r.data() as Omit<DrawingRevision, 'id'>),
-            id: r.id,
-          })),
-          reviewLogs: logSnap.docs.map((l) => ({
-            ...(l.data() as Omit<ReviewLog, 'id'>),
-            id: l.id,
-          })),
-        };
-      })
-  );
+  const drawings: Drawing[] = await mapWithConcurrency(drawingDocs, 10, async (d) => {
+    const base = d.data() as Omit<Drawing, 'id' | 'revisions' | 'reviewLogs'>;
+    const [revSnap, logSnap] = await Promise.all([
+      getDocs(
+        query(
+          collection(firestore, 'drawings', d.id, 'revisions'),
+          orderBy('uploadedAt', 'asc')
+        )
+      ),
+      getDocs(
+        query(
+          collection(firestore, 'drawings', d.id, 'reviewLogs'),
+          orderBy('actionAt', 'asc')
+        )
+      ),
+    ]);
 
-  const notifSnap = await getDocs(
-    query(
-      collection(firestore, 'notifications'),
-      where('recipientId', '==', currentUser.id)
-    )
-  );
+    return {
+      ...base,
+      id: d.id,
+      revisions: revSnap.docs.map((r) => ({
+        ...(r.data() as Omit<DrawingRevision, 'id'>),
+        id: r.id,
+      })),
+      reviewLogs: logSnap.docs.map((l) => ({
+        ...(l.data() as Omit<ReviewLog, 'id'>),
+        id: l.id,
+      })),
+    };
+  });
+
   const notifications: NotificationItem[] = notifSnap.docs.map((n) => ({
     ...(n.data() as Omit<NotificationItem, 'id'>),
     id: n.id,
   }));
 
-  const settingsSnap = await getDoc(doc(firestore, 'settings', 'system'));
   const settings = settingsSnap.exists() ? (settingsSnap.data() as SystemSettings) : null;
 
   return { users, projects, drawings, notifications, settings };
