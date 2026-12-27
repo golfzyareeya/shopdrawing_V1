@@ -122,7 +122,7 @@ export function LoginPage({ users, onLogin, initialError = '' }: Props & { initi
       {/* Login Form Column */}
       <div className="lg:col-span-6 xl:col-span-5 flex flex-col justify-between px-6 sm:px-10 md:px-14 py-8 md:py-12 bg-white">
         <div className="flex items-center justify-between">
-          <OneupLogo className="h-9" />
+          <OneupLogo className="h-12 sm:h-14" />
           <span className="text-[11px] text-[#6E6C62] font-mono">
             {isFirebaseConfigured ? 'Firebase Auth' : 'Phase 1 UI'}
           </span>

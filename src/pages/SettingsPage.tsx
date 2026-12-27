@@ -151,7 +151,7 @@ export function SettingsPage({ settings, onUpdateSettings, onToast }: Props) {
             <h2 className="text-sm font-semibold text-[#141413]">อัตลักษณ์แบรนด์ ONEUP (ตามไฟล์แนบ)</h2>
             <p className="text-xs text-[#6E6C62] mt-0.5">โลโก้และโทนสีหลักที่ใช้ควบคุมงานออกแบบทั้งระบบ</p>
           </div>
-          <OneupLogo className="h-9" />
+          <OneupLogo className="h-12" />
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
           {BRAND_SWATCHES.map((sw) => (

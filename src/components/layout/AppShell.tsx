@@ -121,14 +121,14 @@ export function AppShell({
     <div className="min-h-screen flex bg-[#F7F6F2] text-[#141413]">
       {/* Desktop Sidebar (≥ 1024px) */}
       <aside className="hidden lg:flex lg:w-64 lg:flex-col lg:fixed lg:inset-y-0 bg-white hairline-r z-30 no-print">
-        <div className="h-16 px-6 flex items-center hairline-b shrink-0">
+        <div className="h-20 px-6 flex items-center hairline-b shrink-0">
           <button
             type="button"
             onClick={() => onNavigate('dashboard')}
             className="flex items-center focus-visible:outline-2 focus-visible:outline-offset-4"
             aria-label="ONEUP หน้าแรก"
           >
-            <OneupLogo className="h-8" />
+            <OneupLogo className="h-12" />
           </button>
         </div>
 
@@ -208,9 +208,9 @@ export function AppShell({
             type="button"
             onClick={() => onNavigate('dashboard')}
             aria-label="ONEUP หน้าแรก"
-            className="p-1.5"
+            className="p-1"
           >
-            <OneupLogo className="h-5" />
+            <OneupLogo className="h-8 max-w-[60px]" />
           </button>
         </div>
 
@@ -259,11 +259,11 @@ export function AppShell({
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0 md:pl-[76px] lg:pl-64">
-        {/* Top Bar (Compact 52px mobile, 64px desktop/tablet) */}
-        <header className="sticky top-0 z-20 h-[52px] md:h-16 bg-white/95 backdrop-blur-sm hairline-b px-4 md:px-8 flex items-center justify-between gap-4 no-print">
+        {/* Top Bar (Compact 56px mobile, 64px desktop/tablet) */}
+        <header className="sticky top-0 z-20 h-14 md:h-16 bg-white/95 backdrop-blur-sm hairline-b px-4 md:px-8 flex items-center justify-between gap-4 no-print">
           <div className="flex items-center gap-3 min-w-0">
             <div className="md:hidden shrink-0">
-              <OneupLogo className="h-6" />
+              <OneupLogo className="h-9" />
             </div>
             <span className="hidden md:inline-flex items-center gap-2 text-xs text-[#6E6C62] whitespace-nowrap shrink-0">
               <span>ONEUP</span>
