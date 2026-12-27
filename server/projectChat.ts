@@ -1,4 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
+import { answerFromProjectContext } from './localProjectAnswer.js';
 
 interface ChatTurnInput {
   role: 'user' | 'assistant';
@@ -23,6 +24,67 @@ function getGenAIClient(): GoogleGenAI | null {
     apiKey,
     ...(isVertexKey ? { vertexai: true } : {}),
   });
+}
+
+async function callOpenAICompatibleChat(params: {
+  systemInstruction: string;
+  history: ChatTurnInput[];
+  question: string;
+}): Promise<string | null> {
+  const groqKey = process.env.GROQ_API_KEY?.trim();
+  const openrouterKey = process.env.OPENROUTER_API_KEY?.trim();
+  const openaiKey = process.env.OPENAI_API_KEY?.trim();
+
+  const endpoint = groqKey
+    ? 'https://api.groq.com/openai/v1/chat/completions'
+    : openrouterKey
+    ? 'https://openrouter.ai/api/v1/chat/completions'
+    : openaiKey
+    ? 'https://api.openai.com/v1/chat/completions'
+    : '';
+
+  const apiKey = groqKey || openrouterKey || openaiKey;
+  if (!endpoint || !apiKey) return null;
+
+  const model =
+    process.env.AI_MODEL?.trim() ||
+    (groqKey
+      ? 'llama-3.3-70b-versatile'
+      : openrouterKey
+      ? 'google/gemini-2.5-flash'
+      : 'gpt-4o-mini');
+
+  const messages = [
+    { role: 'system', content: params.systemInstruction },
+    ...params.history.map((turn) => ({
+      role: turn.role,
+      content: turn.text,
+    })),
+    { role: 'user', content: params.question },
+  ];
+
+  const resp = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model,
+      messages,
+      temperature: 0.2,
+    }),
+  });
+
+  if (!resp.ok) {
+    const errText = await resp.text().catch(() => '');
+    throw new Error(`OpenAI-compatible upstream ${resp.status}: ${errText.slice(0, 200)}`);
+  }
+
+  const data = (await resp.json()) as {
+    choices?: Array<{ message?: { content?: string } }>;
+  };
+  return data.choices?.[0]?.message?.content?.trim() || null;
 }
 
 function buildSystemInstruction(
@@ -71,113 +133,112 @@ function sanitizeHistory(raw: unknown): ChatTurnInput[] {
 /**
  * Shared handler for POST /api/project-chat used by both Express (server.ts)
  * and Vercel Serverless Functions (api/project-chat.ts).
+ *
+ * Supports:
+ * 1. OpenAI-compatible keys (GROQ_API_KEY / OPENROUTER_API_KEY / OPENAI_API_KEY)
+ * 2. Google Gemini / Vertex AI Express keys (GEMINI_API_KEY)
+ * 3. Built-in deterministic Project Room Assistant fallback when keys are absent or blocked
  */
 export async function handleProjectChat(rawBody: unknown): Promise<ProjectChatResult> {
-  try {
-    const ai = getGenAIClient();
-    if (!ai) {
-      return {
-        status: 503,
-        body: {
-          error:
-            'ระบบยังไม่ได้ตั้งค่า GEMINI_API_KEY กรุณาเพิ่มคีย์ใน Railway Variables หรือ Vercel Environment Variables ก่อนใช้งานช่องแชทครับ',
-        },
-      };
-    }
+  const body =
+    rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
+  const projectCode =
+    typeof body.projectCode === 'string' ? body.projectCode.trim().slice(0, 64) : '';
+  const projectName =
+    typeof body.projectName === 'string' ? body.projectName.trim().slice(0, 200) : '';
+  const projectContext =
+    typeof body.projectContext === 'string' ? body.projectContext.trim() : '';
+  const question = typeof body.question === 'string' ? body.question.trim() : '';
+  const history = sanitizeHistory(body.history);
 
-    const body =
-      rawBody && typeof rawBody === 'object' ? (rawBody as Record<string, unknown>) : {};
-    const projectCode =
-      typeof body.projectCode === 'string' ? body.projectCode.trim().slice(0, 64) : '';
-    const projectName =
-      typeof body.projectName === 'string' ? body.projectName.trim().slice(0, 200) : '';
-    const projectContext =
-      typeof body.projectContext === 'string' ? body.projectContext.trim() : '';
-    const question = typeof body.question === 'string' ? body.question.trim() : '';
-    const history = sanitizeHistory(body.history);
-
-    if (!projectCode || !projectContext) {
-      return { status: 400, body: { error: 'ไม่พบข้อมูลห้องโครงการที่ต้องการสอบถาม' } };
-    }
-    if (!question) {
-      return { status: 400, body: { error: 'กรุณาพิมพ์คำถามก่อนส่ง' } };
-    }
-    if (question.length > MAX_QUESTION_LEN) {
-      return {
-        status: 400,
-        body: { error: `คำถามยาวเกินกำหนด (ไม่เกิน ${MAX_QUESTION_LEN} ตัวอักษร)` },
-      };
-    }
-    if (projectContext.length > MAX_CONTEXT_LEN) {
-      return {
-        status: 400,
-        body: { error: 'ขนาดข้อมูลห้องโครงการเกินขอบเขตที่รองรับ' },
-      };
-    }
-
-    const systemInstruction = buildSystemInstruction(
-      projectCode,
-      projectName,
-      projectContext
-    );
-
-    const contents = [
-      ...history.map((turn) => ({
-        role: turn.role === 'user' ? ('user' as const) : ('model' as const),
-        parts: [{ text: turn.text }],
-      })),
-      {
-        role: 'user' as const,
-        parts: [{ text: question }],
-      },
-    ];
-
-    const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
-    const response = await ai.models.generateContent({
-      model: modelName,
-      contents,
-      config: {
-        systemInstruction,
-        temperature: 0.2,
-      },
-    });
-
-    const answer = response.text?.trim();
-    if (!answer) {
-      return {
-        status: 502,
-        body: { error: 'ไม่ได้รับคำตอบจากระบบในขณะนี้ กรุณาลองส่งคำถามอีกครั้ง' },
-      };
-    }
-
-    return { status: 200, body: { answer, projectCode } };
-  } catch (err: unknown) {
-    const e = err as { status?: number; message?: string };
-    const status = typeof e?.status === 'number' ? e.status : 500;
-    console.error('[project-chat] upstream error:', status, e?.message);
-
-    if (status === 400 || status === 401 || status === 403) {
-      const safeDetail = typeof e?.message === 'string' ? e.message.slice(0, 300) : '';
-      return {
-        status,
-        body: {
-          error:
-            'ไม่สามารถยืนยันการเชื่อมต่อบริการตอบคำถามได้ กรุณาตรวจสอบ GEMINI_API_KEY ใน Railway / Vercel Variables (ต้องเป็นคีย์ที่เปิดสิทธิ์ Gemini / Vertex AI API แล้ว)',
-          ...(safeDetail ? { detail: safeDetail } : {}),
-        },
-      };
-    }
-    if (status === 429) {
-      return {
-        status: 429,
-        body: {
-          error: 'มีการใช้งานเกินโควตาชั่วคราว กรุณารอสักครู่แล้วลองใหม่อีกครั้ง',
-        },
-      };
-    }
+  if (!projectCode || !projectContext) {
+    return { status: 400, body: { error: 'ไม่พบข้อมูลห้องโครงการที่ต้องการสอบถาม' } };
+  }
+  if (!question) {
+    return { status: 400, body: { error: 'กรุณาพิมพ์คำถามก่อนส่ง' } };
+  }
+  if (question.length > MAX_QUESTION_LEN) {
     return {
-      status: 500,
-      body: { error: 'เกิดข้อผิดพลาดระหว่างประมวลผลคำตอบ กรุณาลองใหม่อีกครั้ง' },
+      status: 400,
+      body: { error: `คำถามยาวเกินกำหนด (ไม่เกิน ${MAX_QUESTION_LEN} ตัวอักษร)` },
     };
   }
+  if (projectContext.length > MAX_CONTEXT_LEN) {
+    return {
+      status: 400,
+      body: { error: 'ขนาดข้อมูลห้องโครงการเกินขอบเขตที่รองรับ' },
+    };
+  }
+
+  const systemInstruction = buildSystemInstruction(
+    projectCode,
+    projectName,
+    projectContext
+  );
+
+  // 1. Try OpenAI-compatible provider if configured
+  try {
+    const openAiAnswer = await callOpenAICompatibleChat({
+      systemInstruction,
+      history,
+      question,
+    });
+    if (openAiAnswer) {
+      return { status: 200, body: { answer: openAiAnswer, projectCode, engine: 'llm' } };
+    }
+  } catch (err: unknown) {
+    console.warn('[project-chat] OpenAI-compatible provider failed, falling back:', err);
+  }
+
+  // 2. Try Gemini / Vertex AI if GEMINI_API_KEY is configured
+  const ai = getGenAIClient();
+  if (ai) {
+    try {
+      const contents = [
+        ...history.map((turn) => ({
+          role: turn.role === 'user' ? ('user' as const) : ('model' as const),
+          parts: [{ text: turn.text }],
+        })),
+        {
+          role: 'user' as const,
+          parts: [{ text: question }],
+        },
+      ];
+
+      const modelName = process.env.GEMINI_MODEL?.trim() || 'gemini-2.5-flash';
+      const response = await ai.models.generateContent({
+        model: modelName,
+        contents,
+        config: {
+          systemInstruction,
+          temperature: 0.2,
+        },
+      });
+
+      const answer = response.text?.trim();
+      if (answer) {
+        return { status: 200, body: { answer, projectCode, engine: 'gemini' } };
+      }
+    } catch (err: unknown) {
+      const e = err as { status?: number; message?: string };
+      console.warn(
+        '[project-chat] Gemini upstream unavailable, using built-in room assistant:',
+        e?.status,
+        e?.message
+      );
+    }
+  }
+
+  // 3. Built-in deterministic Project Room Assistant (works with zero API keys or billing)
+  const localAnswer = answerFromProjectContext({
+    projectCode,
+    projectName,
+    projectContext,
+    question,
+  });
+
+  return {
+    status: 200,
+    body: { answer: localAnswer, projectCode, engine: 'local-room-assistant' },
+  };
 }
